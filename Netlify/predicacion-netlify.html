@@ -49,7 +49,7 @@
             gap: 10px;
         }
         .title-block h1 {
-            flex: 1;
+            flex: 0 1 auto;
             min-width: 0;
             font-size: 0.92rem;
             font-weight: 900;
@@ -63,6 +63,7 @@
         }
         .btn-agregados {
             flex-shrink: 0;
+            margin-left: auto;
             background: var(--accent);
             color: #1a1408;
             padding: 8px 12px;
@@ -70,6 +71,25 @@
             font-size: 12px;
         }
         .btn-secondary { background: #eceff1; color: #263238; }
+        .progreso {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            max-width: 100%;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, .16);
+            color: #fff;
+            font-size: 12px;
+            font-weight: 800;
+            line-height: 1.2;
+            letter-spacing: .01em;
+        }
+        .progreso[hidden] { display: none; }
+        .progreso-falta { color: #ffe082; font-weight: 800; }
+        .progreso-sep { color: rgba(255, 255, 255, .55); font-weight: 700; }
+        .progreso.completo { background: #2e7d32; }
         .hint {
             margin-top: 8px;
             font-size: 11px;
@@ -168,6 +188,7 @@
         }
         .modal-title { font-size: 1.1rem; font-weight: 900; color: #1a1a1a; margin-bottom: 8px; }
         .modal-subtitle { font-size: 13px; color: #555; margin-bottom: 12px; }
+        .modal-subtitle:empty { display: none; margin: 0; }
         .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
         .modal-btn {
             border: none; border-radius: 8px; font-weight: 800; padding: 10px 12px; cursor: pointer; font-size: 13px;
@@ -214,11 +235,58 @@
             border-radius: 8px;
             padding: 10px 12px;
             margin-bottom: 12px;
-            font-size: 12px;
+            font-size: 13px;
             line-height: 1.4;
             color: #4a148c;
         }
+        .tm-registro-obs { margin-top: 6px; font-weight: 600; }
+        .tm-registro-obs-label { font-weight: 800; }
         .tm-pendiente-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+        .tm-resp-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+        .tm-resp-field { flex: 1; min-width: 0; }
+        .tm-resp-field .modal-input { margin: 0; }
+        .tm-switch {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            cursor: pointer;
+            user-select: none;
+        }
+        .tm-switch input {
+            position: absolute;
+            inset: 0;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .tm-switch-ui {
+            width: 46px;
+            height: 26px;
+            background: #cfd8dc;
+            border-radius: 999px;
+            position: relative;
+            transition: background .15s ease;
+            flex-shrink: 0;
+        }
+        .tm-switch-ui::after {
+            content: '';
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 20px;
+            height: 20px;
+            background: #fff;
+            border-radius: 50%;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+            transition: transform .15s ease;
+        }
+        .tm-switch input:checked + .tm-switch-ui { background: #2e7d32; }
+        .tm-switch input:checked + .tm-switch-ui::after { transform: translateX(20px); }
+        .tm-switch input:focus-visible + .tm-switch-ui { outline: 2px solid #1565c0; outline-offset: 2px; }
+        .tm-switch-text { font-size: 11px; font-weight: 800; color: #455a64; white-space: nowrap; }
+        .modal-btn:disabled { opacity: .4; cursor: not-allowed; }
     </style>
 </head>
 <body>
@@ -227,6 +295,7 @@
     <div class="title-block">
         <div class="title-row">
             <h1 id="header-text">Salidas de predicación</h1>
+            <div class="progreso" id="progreso" hidden role="status" aria-live="polite"></div>
             <button type="button" class="btn btn-agregados" id="btn-agregados">Agregados</button>
         </div>
         <p class="hint" id="hint-text" hidden></p>
@@ -238,7 +307,7 @@
 <div id="territorio-modal" class="modal-backdrop" aria-hidden="true">
     <div class="modal-card" role="dialog" aria-modal="true">
         <div class="modal-title" id="tm-title">Territorio</div>
-        <div class="modal-subtitle" id="tm-subtitle">Elegí una acción</div>
+        <div class="modal-subtitle" id="tm-subtitle"></div>
         <div id="tm-body"></div>
         <div class="modal-error" id="tm-error"></div>
     </div>
@@ -250,6 +319,7 @@
 <script>
     const root = document.getElementById('root');
     const headerText = document.getElementById('header-text');
+    const progresoEl = document.getElementById('progreso');
     const hintText = document.getElementById('hint-text');
 
     function setHintLatencia() {
@@ -286,6 +356,8 @@
     let territorioSeleccionado = '';
     let tmSalidaCtxPersisted = null;
     let tmAjusteSalida = null;
+    let tmEncuentroCtx = null;
+    let tmResponsableAplicado = '';
     const descripcionPorNumeroMemo = {};
 
     /** Respaldo si el snapshot de Google Sheets aún no trae Descripcion (hasta re-publicar). */
@@ -579,41 +651,43 @@
         });
     }
 
+    function etiquetaRegistroPendiente(tipo, accion) {
+        if (tipo === 'cerrar-sin-hecho') return 'Sin hacer';
+        const a = String(accion || '').trim();
+        if (a === 'completado') return 'Completo';
+        if (a === 'incompleto') return 'Incompleto';
+        if (a === 'completado-campana') return 'Completo en campaña';
+        return '';
+    }
+
     function htmlBannerPendienteTerritorio(numero) {
         const n = String(numero || '').trim();
         const ent = mapaPendientesEfectivo().get(n);
         if (!ent) return '';
         const tipo = tipoDesdePendienteEnt(ent);
         const p = payloadDesdePendienteEnt(ent);
-        const cabezas = [];
-        if (tipo === 'cerrar-sin-hecho') cabezas.push('Cierre: <strong>Sin hacer</strong>.');
-        else if (tipo === 'cerrar-con-accion') cabezas.push('Cierre: <strong>' + escapeHtml(etiquetaAccionCierre(p.accion)) + '</strong>.');
-        else if (tipo === 'guardar-edicion-salida') cabezas.push('Hay un <strong>ajuste de salida</strong> guardado como pendiente.');
-        else if (tipo === 'agregado-accion') cabezas.push('Hay un <strong>agregado manual</strong> pendiente.');
-        const local = ent.row && ent.row._local;
-        const estadoLocal = ent.row && ent.row._estado;
-        if (local && estadoLocal === 'error') {
-            cabezas.push('No se pudo enviar a Google. Se reintenta solo.');
-        } else if (local && estadoLocal === 'enviando') {
-            cabezas.push('Enviando a Google…');
-        } else if (local) {
-            cabezas.push('Guardado en este teléfono. Sale hacia Google enseguida.');
-        } else {
-            cabezas.push(
-                'Estado en <strong>Google Sheets</strong> (aún no aplicado en Access). Podés modificar la acción o eliminarla antes de ejecutar <code>Sync-GoogleToAccess.ps1</code>.'
-            );
+        const etiqueta = etiquetaRegistroPendiente(tipo, p.accion);
+        if (!etiqueta) return '';
+        let obs = '';
+        if (String(p.accion || '').trim() === 'incompleto') {
+            const txt = String(p.manzanasPendientes || '').trim();
+            if (txt) {
+                obs = '<div class="tm-registro-obs"><span class="tm-registro-obs-label">Observación:</span> ' + escapeHtml(txt) + '</div>';
+            }
         }
         let btn = '';
         if (ent.row && ent.row.id != null) {
             btn =
-                '<button type="button" class="modal-btn modal-btn-red" id="tm-eliminar-pendiente">Quitar esta acción pendiente</button>';
+                '<div class="tm-pendiente-actions">' +
+                '<button type="button" class="modal-btn modal-btn-red" id="tm-eliminar-pendiente">Borrar registro</button>' +
+                '</div>';
         }
         return (
             '<div class="tm-pendiente-banner" id="tm-pendiente-banner">' +
-            cabezas.join(' ') +
-            '<div class="tm-pendiente-actions">' +
+            '<div>Registro: <strong>' + escapeHtml(etiqueta) + '</strong></div>' +
+            obs +
             btn +
-            '</div></div>'
+            '</div>'
         );
     }
 
@@ -636,7 +710,7 @@
                 tmError.textContent = 'Error: módulo Google no cargado.';
                 return;
             }
-            if (!confirm('¿Quitar esta acción pendiente? El territorio vuelve a mostrarse como antes en esta vista.')) return;
+            if (!confirm('¿Borrar este registro? El territorio vuelve a mostrarse como antes en esta vista.')) return;
             tmError.textContent = '';
             tmError.classList.remove('modal-msg-ok');
             btnDel.disabled = true;
@@ -791,7 +865,7 @@
         const labelTxt = etiquetaTerritorio(it.t, it.desc);
         const label = escapeHtml(labelTxt);
         const tituloAttr = it._pendienteTitulo ? ` title="${escapeHtml(it._pendienteTitulo)}"` : '';
-        const attrs = `class="${cls}"${tituloAttr} data-territorio="${escapeHtml(it.t)}" data-descripcion="${escapeHtml(it.desc || labelTxt)}" data-env-fecha="${ef}" data-env-hora="${eh}" data-responsable="${escapeHtml(it.r)}"`;
+        const attrs = `class="${cls}"${tituloAttr} data-territorio="${escapeHtml(it.t)}" data-descripcion="${escapeHtml(it.desc || labelTxt)}" data-env-fecha="${ef}" data-env-hora="${eh}" data-punto="${escapeHtml(it.p)}" data-grupo="${escapeHtml(it.g || '')}" data-responsable="${escapeHtml(it.r)}"`;
         return '<span ' + attrs + '>' + label + '</span>';
     }
 
@@ -807,12 +881,44 @@
         }
     }
 
+    function pintarProgreso(data) {
+        if (!progresoEl) return;
+        const lista = Array.isArray(data) ? data : [];
+        if (!lista.length) {
+            progresoEl.hidden = true;
+            progresoEl.classList.remove('completo');
+            progresoEl.innerHTML = '';
+            progresoEl.removeAttribute('title');
+            return;
+        }
+        const total = lista.length;
+        const conRegistro = lista.filter((it) => it && it._accionBorde).length;
+        const faltan = total - conRegistro;
+        const completo = faltan === 0;
+        progresoEl.hidden = false;
+        progresoEl.classList.toggle('completo', completo);
+        const cuenta = conRegistro + '/' + total;
+        if (completo) {
+            progresoEl.innerHTML = '<span class="progreso-cuenta">' + cuenta + '</span>';
+            progresoEl.title = 'Todos los territorios tienen un registro';
+            return;
+        }
+        const faltaTxt = faltan === 1 ? 'Falta 1' : ('Faltan ' + faltan);
+        progresoEl.innerHTML =
+            '<span class="progreso-cuenta">' + cuenta + '</span>' +
+            '<span class="progreso-sep">·</span>' +
+            '<span class="progreso-falta">' + faltaTxt + '</span>';
+        progresoEl.title = conRegistro + ' con registro de ' + total + '. ' + faltaTxt + '.';
+    }
+
     function renderLista(data) {
         if (data.length === 0) {
             headerText.textContent = 'Salidas de predicación';
+            pintarProgreso([]);
             root.innerHTML = '<div class="empty">No hay salidas con fecha válida.</div>';
             return;
         }
+        pintarProgreso(data);
         const d1 = data[0].d;
         const d2 = data[data.length - 1].d;
         headerText.textContent = `Salidas • ${d1.getDate()}/${d1.getMonth() + 1} al ${d2.getDate()}/${d2.getMonth() + 1}`;
@@ -898,6 +1004,7 @@
 
     function mostrarEstadoSinDatosNube() {
         headerText.textContent = 'Sin datos en Google Sheets';
+        pintarProgreso([]);
         root.innerHTML =
             '<div class="empty">' +
             '<strong>No hay salidas publicadas.</strong><br><br>' +
@@ -911,6 +1018,7 @@
 
     function mostrarErrorNube(err) {
         headerText.textContent = 'Salidas de predicación';
+        pintarProgreso([]);
         const msg = escapeHtml(String(err && err.message ? err.message : err));
         root.innerHTML =
             '<div class="error-msg">' + msg + '</div>';
@@ -988,15 +1096,225 @@
     }
 
     function leerTmAjusteSalidaDesdeInputs() {
+        const base = tmAjusteSalida || { responsable: '', fecha: '', hora: '' };
         const respEl = document.getElementById('tm-edit-responsable');
         const fechaEl = document.getElementById('tm-edit-fecha');
         const horaEl = document.getElementById('tm-edit-hora');
-        if (!respEl || !fechaEl || !horaEl) return tmAjusteSalida;
         return {
-            responsable: (respEl.value || '').trim(),
-            fecha: (fechaEl.value || '').trim(),
-            hora: (horaEl.value || '').trim()
+            responsable: respEl ? (respEl.value || '').trim() : (base.responsable || '').trim(),
+            fecha: fechaEl ? (fechaEl.value || '').trim() : (base.fecha || '').trim(),
+            hora: horaEl ? (horaEl.value || '').trim() : (base.hora || '').trim()
         };
+    }
+
+    function normalizarHoraClave(hora) {
+        const m = String(hora || '').trim().match(/^(\d{1,2}):(\d{2})/);
+        if (!m) return String(hora || '').trim();
+        return String(m[1]).padStart(2, '0') + ':' + m[2];
+    }
+
+    function claveReunion(fecha, hora, punto, grupo) {
+        return [
+            String(fecha || '').trim(),
+            normalizarHoraClave(hora),
+            String(punto || '').trim(),
+            String(grupo || '').trim()
+        ].join('\u0001');
+    }
+
+    function fechaHoraDeFilaSalida(row) {
+        const n = String(row.NumeroTerritorio || '').trim();
+        const ent = mapaPendientesEfectivo().get(n);
+        const tipo = ent ? tipoDesdePendienteEnt(ent) : '';
+        const pay = ent ? payloadDesdePendienteEnt(ent) : {};
+        let raw = String(row.Enviado || '').trim();
+        if (tipo === 'guardar-edicion-salida' && pay.enviadoAjuste) raw = String(pay.enviadoAjuste).trim();
+        const d = new Date(raw.replace(' ', 'T'));
+        if (isNaN(d.getTime())) return null;
+        return { fecha: fechaLocalDesdeDate(d), hora: horaLocalDesdeDate(d) };
+    }
+
+    function filaPerteneceAlEncuentro(row, ctx) {
+        if (!ctx || !ctx.fecha) return true;
+        const fh = fechaHoraDeFilaSalida(row);
+        if (!fh) return false;
+        return claveReunion(fh.fecha, fh.hora, row.PuntosDeEncuentros, row.Grupos) ===
+            claveReunion(ctx.fecha, ctx.hora, ctx.punto, ctx.grupo);
+    }
+
+    function actualizarResponsableLocal(numero, responsable, ctx) {
+        const num = String(numero || '').trim();
+        const filas = salidasRows.filter((row) => String(row.NumeroTerritorio || '').trim() === num);
+        if (!filas.length) return;
+        let tocadas = 0;
+        for (const row of filas) {
+            if (filaPerteneceAlEncuentro(row, ctx)) {
+                row.Responsables = responsable;
+                tocadas++;
+            }
+        }
+        if (!tocadas && filas.length === 1) filas[0].Responsables = responsable;
+    }
+
+    async function persistirResponsableTerritorio(numero, responsable) {
+        const num = String(numero || '').trim();
+        if (!num) return 'local';
+        const ent = mapaPendientesEfectivo().get(num);
+        const tipo = ent ? String(tipoDesdePendienteEnt(ent) || '') : '';
+        const prev = ent ? Object.assign({}, payloadDesdePendienteEnt(ent)) : {};
+        prev.numero = num;
+        let tipoOut = tipo;
+        if (tipo === 'agregado-accion') {
+            prev.responsable = responsable;
+        } else if (tipo === 'cerrar-sin-hecho' || tipo === 'cerrar-con-accion' || tipo === 'guardar-edicion-salida') {
+            prev.responsableAjuste = responsable;
+        } else if (!tipo) {
+            tipoOut = 'guardar-edicion-salida';
+            prev.responsableAjuste = responsable;
+        } else {
+            return 'local';
+        }
+        const rid = idPendienteParaNumero(num);
+        return aplicarAccion(tipoOut, prev, { reemplazarPendienteId: rid });
+    }
+
+    function numerosDelMismoEncuentro(ctx) {
+        const clave = claveReunion(ctx.fecha, ctx.hora, ctx.punto, ctx.grupo);
+        const numeros = [];
+        const vistos = new Set();
+        const filas = aplicarPendientesAParseRows(parseRows(filasSalidasParaVista()));
+        for (const it of filas) {
+            const n = String(it.t || '').trim();
+            if (!n || vistos.has(n)) continue;
+            if (claveReunion(fechaLocalDesdeDate(it.d), horaLocalDesdeDate(it.d), it.p, it.g) !== clave) continue;
+            vistos.add(n);
+            numeros.push(n);
+        }
+        const actual = String(territorioSeleccionado || '').trim();
+        if (actual && !vistos.has(actual)) numeros.push(actual);
+        return numeros;
+    }
+
+    function responsableVisibleDe(numero) {
+        const n = String(numero || '').trim();
+        const filas = aplicarPendientesAParseRows(parseRows(filasSalidasParaVista()));
+        for (const it of filas) {
+            if (String(it.t || '').trim() === n) return String(it.r || '').trim();
+        }
+        return '';
+    }
+
+    async function propagarResponsableAlEncuentro(responsable) {
+        const ctx = tmEncuentroCtx;
+        const actual = String(territorioSeleccionado || '').trim();
+        const numeros = (ctx && ctx.fecha)
+            ? numerosDelMismoEncuentro(ctx)
+            : [actual].filter(Boolean);
+        let modo = 'local';
+        for (const n of numeros) {
+            if (n !== actual && responsableVisibleDe(n) === responsable) continue;
+            modo = await persistirResponsableTerritorio(n, responsable);
+            actualizarResponsableLocal(n, responsable, ctx);
+        }
+        const y = window.scrollY;
+        if (modo === 'api') await recargarDatosPreferApi();
+        else renderDesdeSalidas();
+        window.scrollTo(0, y);
+    }
+
+    async function confirmarResponsableSeleccionado() {
+        tmError.textContent = '';
+        tmError.classList.remove('modal-msg-ok');
+        const respEl = document.getElementById('tm-edit-responsable');
+        const nuevo = (respEl && respEl.value || '').trim();
+        if (!nuevo) throw new Error('Seleccioná un responsable.');
+        if (!tmAjusteSalida) tmAjusteSalida = { responsable: nuevo, fecha: '', hora: '' };
+        tmAjusteSalida.responsable = nuevo;
+        const previo = String(tmResponsableAplicado || '').trim();
+        if (nuevo === previo) return;
+        await propagarResponsableAlEncuentro(nuevo);
+        tmResponsableAplicado = nuevo;
+        if (tmSalidaCtxPersisted) tmSalidaCtxPersisted.responsable = nuevo;
+        tmError.classList.add('modal-msg-ok');
+        tmError.textContent = 'Responsable actualizado en los territorios de este punto, fecha y hora.';
+    }
+
+    function htmlControlesSalida(campoResp) {
+        return `
+            <label class="tm-label" for="tm-edit-responsable">Responsable</label>
+            <div class="tm-resp-row">
+                <div class="tm-resp-field">
+                    ${campoResp}
+                </div>
+                <label class="tm-switch" title="Confirmo que revisé el responsable seleccionado">
+                    <input type="checkbox" id="tm-confirmar-responsable" aria-label="Confirmo que revisé el responsable seleccionado" />
+                    <span class="tm-switch-ui" aria-hidden="true"></span>
+                    <span class="tm-switch-text">Confirmado</span>
+                </label>
+            </div>
+            <div class="modal-actions">
+                <button class="modal-btn modal-btn-green" id="tm-hecho" disabled>Hecho</button>
+                <button class="modal-btn modal-btn-red" id="tm-sin-hacer" disabled>Sin hacer</button>
+                <button class="modal-btn modal-btn-gray" id="tm-cancelar">Cancelar</button>
+            </div>`;
+    }
+
+    function engancharControlesSalida() {
+        const hecho = document.getElementById('tm-hecho');
+        const sinHacer = document.getElementById('tm-sin-hacer');
+        const cancelar = document.getElementById('tm-cancelar');
+        const toggle = document.getElementById('tm-confirmar-responsable');
+        const resp = document.getElementById('tm-edit-responsable');
+        function setAcciones(on) {
+            if (hecho) hecho.disabled = !on;
+            if (sinHacer) sinHacer.disabled = !on;
+        }
+        let confirmando = false;
+        if (resp) {
+            const alCambiarResponsable = () => {
+                if (confirmando) return;
+                const ahora = (resp.value || '').trim();
+                const base = String((tmAjusteSalida && tmAjusteSalida.responsable) || '').trim();
+                if (ahora === base) return;
+                if (toggle && toggle.checked) toggle.checked = false;
+                setAcciones(false);
+                tmError.textContent = '';
+                tmError.classList.remove('modal-msg-ok');
+            };
+            resp.addEventListener('change', alCambiarResponsable);
+            resp.addEventListener('input', alCambiarResponsable);
+        }
+        if (toggle) {
+            toggle.addEventListener('change', async () => {
+                if (confirmando) return;
+                if (!toggle.checked) {
+                    setAcciones(false);
+                    return;
+                }
+                confirmando = true;
+                toggle.disabled = true;
+                try {
+                    await confirmarResponsableSeleccionado();
+                    if (toggle.checked) setAcciones(true);
+                } catch (e) {
+                    toggle.checked = false;
+                    setAcciones(false);
+                    tmError.classList.remove('modal-msg-ok');
+                    tmError.textContent = 'Error: ' + (e && e.message ? e.message : e);
+                } finally {
+                    confirmando = false;
+                    toggle.disabled = false;
+                }
+            });
+        }
+        if (hecho) hecho.addEventListener('click', mostrarOpcionesHecho);
+        if (sinHacer) {
+            sinHacer.addEventListener('click', async () => {
+                await ejecutarAccionTerritorio('sin-hacer');
+            });
+        }
+        if (cancelar) cancelar.addEventListener('click', cerrarModalTerritorio);
+        adjuntarEliminarPendienteSiCorresponde();
     }
 
     function construirPayloadAjusteSalida() {
@@ -1062,6 +1380,8 @@
             responsable: (badge.dataset.responsable || '').trim(),
             fecha: (badge.dataset.envFecha || '').trim(),
             hora: (badge.dataset.envHora || '').trim(),
+            punto: (badge.dataset.punto || '').trim(),
+            grupo: (badge.dataset.grupo || '').trim(),
             descripcion: (badge.dataset.descripcion || '').trim()
         };
         await abrirModalTerritorio(numero, ctx);
@@ -1133,14 +1453,19 @@
         if (ctx && ctx.fecha) {
             tmSalidaCtxPersisted = { responsable: ctx.responsable || '', fecha: ctx.fecha, hora: ctx.hora || '' };
             tmAjusteSalida = { ...tmSalidaCtxPersisted };
+            tmEncuentroCtx = {
+                punto: ctx.punto || '',
+                grupo: ctx.grupo || '',
+                fecha: ctx.fecha,
+                hora: ctx.hora || ''
+            };
+            tmResponsableAplicado = (ctx.responsable || '').trim();
         } else if (!tmAjusteSalida || !tmAjusteSalida.fecha) {
             tmAjusteSalida = tmSalidaCtxPersisted ? { ...tmSalidaCtxPersisted } : { responsable: '', fecha: '', hora: '' };
         }
         tmTitle.textContent = tituloModalTerritorio(numero);
         const nombrePueblo = descripcionTerritorio(numero, ctx && ctx.descripcion);
-        tmSubtitle.textContent = esTerritorioPueblo(numero)
-            ? ((nombrePueblo ? nombrePueblo + ' · ' : '') + 'elegí una acción')
-            : 'Elegí una acción';
+        tmSubtitle.textContent = esTerritorioPueblo(numero) ? (nombrePueblo || '') : '';
         tmError.textContent = '';
         tmError.classList.remove('modal-msg-ok');
         tmBody.innerHTML = '<div style="padding:12px;color:#607d8b">Cargando…</div>';
@@ -1158,64 +1483,16 @@
             const campoResp = sinCatalogo
                 ? `<input id="tm-edit-responsable" class="modal-input" type="text" value="${escapeHtml(a.responsable)}" placeholder="Responsable" />`
                 : `<select id="tm-edit-responsable" class="tm-select">${opts}</select>`;
-            tmBody.innerHTML = ban + `
-                <div class="tm-grid tm-edit-salida">
-                    <div class="full">
-                        <label class="tm-label" for="tm-edit-responsable">Responsable</label>
-                        ${campoResp}
-                    </div>
-                    <div>
-                        <label class="tm-label" for="tm-edit-fecha">Fecha de salida</label>
-                        <input id="tm-edit-fecha" class="tm-select" type="date" value="${escapeHtml(a.fecha)}">
-                    </div>
-                    <div>
-                        <label class="tm-label" for="tm-edit-hora">Hora</label>
-                        <input id="tm-edit-hora" class="tm-select" type="time" value="${escapeHtml(a.hora)}">
-                    </div>
-                </div>
-                <div class="tm-guardar-wrap">
-                    <button type="button" class="modal-btn modal-btn-save" id="tm-guardar-salida">Guardar cambios</button>
-                </div>
-                <div class="modal-actions">
-                    <button class="modal-btn modal-btn-green" id="tm-hecho">Hecho</button>
-                    <button class="modal-btn modal-btn-red" id="tm-sin-hacer">Sin hacer</button>
-                    <button class="modal-btn modal-btn-gray" id="tm-cancelar">Cancelar</button>
-                </div>`;
+            tmBody.innerHTML = ban + htmlControlesSalida(campoResp);
             const sel = document.getElementById('tm-edit-responsable');
             if (sel && !sinCatalogo && a.responsable) sel.value = a.responsable;
         } catch (e) {
-            tmBody.innerHTML = ban + `
-                <div class="tm-grid tm-edit-salida">
-                    <div class="full">
-                        <label class="tm-label" for="tm-edit-responsable">Responsable</label>
-                        <input id="tm-edit-responsable" class="modal-input" type="text" value="${escapeHtml(a.responsable)}" />
-                    </div>
-                    <div>
-                        <label class="tm-label" for="tm-edit-fecha">Fecha de salida</label>
-                        <input id="tm-edit-fecha" class="tm-select" type="date" value="${escapeHtml(a.fecha)}">
-                    </div>
-                    <div>
-                        <label class="tm-label" for="tm-edit-hora">Hora</label>
-                        <input id="tm-edit-hora" class="tm-select" type="time" value="${escapeHtml(a.hora)}">
-                    </div>
-                </div>
-                <div class="modal-error" style="margin-bottom:8px">Catálogo: ${escapeHtml(e.message)}</div>
-                <div class="tm-guardar-wrap">
-                    <button type="button" class="modal-btn modal-btn-save" id="tm-guardar-salida">Guardar cambios</button>
-                </div>
-                <div class="modal-actions">
-                    <button class="modal-btn modal-btn-green" id="tm-hecho">Hecho</button>
-                    <button class="modal-btn modal-btn-red" id="tm-sin-hacer">Sin hacer</button>
-                    <button class="modal-btn modal-btn-gray" id="tm-cancelar">Cancelar</button>
-                </div>`;
+            const campoResp = `<input id="tm-edit-responsable" class="modal-input" type="text" value="${escapeHtml(a.responsable)}" />`;
+            tmBody.innerHTML = ban +
+                `<div class="modal-error" style="margin-bottom:8px">Catálogo: ${escapeHtml(e.message)}</div>` +
+                htmlControlesSalida(campoResp);
         }
-        document.getElementById('tm-guardar-salida').addEventListener('click', guardarEdicionSalidaModal);
-        document.getElementById('tm-hecho').addEventListener('click', mostrarOpcionesHecho);
-        document.getElementById('tm-sin-hacer').addEventListener('click', async () => {
-            await ejecutarAccionTerritorio('sin-hacer');
-        });
-        document.getElementById('tm-cancelar').addEventListener('click', cerrarModalTerritorio);
-        adjuntarEliminarPendienteSiCorresponde();
+        engancharControlesSalida();
     }
 
     async function abrirModalAgregados() {
@@ -1989,9 +2266,7 @@
 
     async function ejecutarAccionTerritorio(tipo, manzanasPendientes = '') {
         tmError.textContent = '';
-        if (document.getElementById('tm-edit-fecha')) {
-            tmAjusteSalida = leerTmAjusteSalidaDesdeInputs();
-        }
+        tmAjusteSalida = leerTmAjusteSalidaDesdeInputs();
         const ajustePayload = construirPayloadAjusteSalida();
         const rid = idPendienteParaNumero(territorioSeleccionado);
         try {
@@ -2035,6 +2310,8 @@
         tmError.classList.remove('modal-msg-ok');
         tmSalidaCtxPersisted = null;
         tmAjusteSalida = null;
+        tmEncuentroCtx = null;
+        tmResponsableAplicado = '';
     }
 
     async function recargarDatosPreferApi() {
@@ -2199,6 +2476,7 @@
                 return;
             }
             headerText.textContent = 'Salidas de predicación';
+            pintarProgreso([]);
             root.innerHTML =
                 '<div class="error-msg">No se pudieron cargar los datos. Verificá la conexión y recargá la página.</div>';
             setHintLatencia();
