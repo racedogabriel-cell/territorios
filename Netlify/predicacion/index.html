@@ -372,6 +372,31 @@
         }
         .leaflet-tooltip.mm-leaflet-tip::before { border-top-color: rgba(32, 33, 36, 0.92); }
 
+        .mm-terr-label-wrap { background: transparent !important; border: 0 !important; }
+        .mm-terr-label {
+            display: inline-block;
+            transform: translate(-50%, -50%);
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 900;
+            line-height: 1.25;
+            white-space: nowrap;
+            pointer-events: none;
+            font-family: 'Inter', sans-serif;
+        }
+        .mm-terr-label.sel {
+            background: #1a73e8;
+            color: #fff;
+            font-size: 0.8rem;
+            box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
+        }
+        .mm-terr-label.otro {
+            background: rgba(255, 255, 255, 0.82);
+            color: #b06a00;
+            border: 1px solid rgba(240, 150, 20, 0.7);
+        }
+
         .modal-map-msg {
             position: absolute;
             inset: 0;
@@ -637,7 +662,32 @@
         return `<span class="group-pill group-pill--${variant}"><span class="group-pill-label">${label}</span>${resps ? ` <span class="group-pill-resp">${resps}</span>` : ''}</span>`;
     }
 
-    function htmlBadgeTerritorioSalida(it) {
+    let gpsPorPuntoCache = new Map();
+
+    function claveDePunto(p) {
+        return String(p ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+
+    function indexarGpsPorPunto(data) {
+        const m = new Map();
+        (data || []).forEach((it) => {
+            const k = claveDePunto(it.p);
+            if (!k || m.has(k)) return;
+            const g = leerLatLonCampos(it.lat, it.lon, it.gps);
+            if (g) m.set(k, g);
+        });
+        gpsPorPuntoCache = m;
+    }
+
+    function gpsDePuntoEncuentro(punto, itemsSalida) {
+        for (const x of itemsSalida || []) {
+            const g = leerLatLonCampos(x.lat, x.lon, x.gps);
+            if (g) return g;
+        }
+        return gpsPorPuntoCache.get(claveDePunto(punto)) || null;
+    }
+
+    function htmlBadgeTerritorioSalida(it, itemsSalida) {
         const esPueblo = esTerritorioPueblo(it.t);
         let cls = 'badge';
         if (esPueblo) cls += ' badge-pueblo';
@@ -645,10 +695,22 @@
         if (it.nv) cls += ' danger-border';
         const num = String(it.t ?? '').trim();
         const punto = String(it.p ?? '').trim();
-        const gps = String(it.gps ?? '').trim();
-        const lat = it.lat == null ? '' : String(it.lat);
-        const lon = it.lon == null ? '' : String(it.lon);
-        return `<button type="button" class="${cls}" data-territorio="${escapeHtml(num)}" data-punto="${escapeHtml(punto)}" data-gps="${escapeHtml(gps)}" data-lat="${escapeHtml(lat)}" data-lon="${escapeHtml(lon)}" aria-label="Ver mapa del territorio ${escapeHtml(num)}">${escapeHtml(etiquetaTerritorio(it.t, it.desc))}</button>`;
+        let gps = String(it.gps ?? '').trim();
+        let lat = it.lat == null ? '' : String(it.lat);
+        let lon = it.lon == null ? '' : String(it.lon);
+        if (!leerLatLonCampos(lat, lon, gps)) {
+            // Sin GPS en esta fila: usar el de otro territorio del mismo punto de encuentro.
+            const alt = gpsDePuntoEncuentro(punto, itemsSalida);
+            if (alt) {
+                lat = String(alt.lat);
+                lon = String(alt.lon);
+                gps = '';
+            }
+        }
+        const otros = [...new Set((itemsSalida || [])
+            .map((x) => String(x.t ?? '').trim())
+            .filter((n) => n && n !== num))].join('|');
+        return `<button type="button" class="${cls}" data-territorio="${escapeHtml(num)}" data-otros="${escapeHtml(otros)}" data-punto="${escapeHtml(punto)}" data-gps="${escapeHtml(gps)}" data-lat="${escapeHtml(lat)}" data-lon="${escapeHtml(lon)}" aria-label="Ver mapa del territorio ${escapeHtml(num)}">${escapeHtml(etiquetaTerritorio(it.t, it.desc))}</button>`;
     }
 
     function leerLatLonMeta(valor) {
@@ -733,7 +795,8 @@
                 containerEl: mmLeaflet,
                 numero: num,
                 puntoTxt,
-                gpsPunto
+                gpsPunto,
+                otros: (extras && extras.otros) || []
             });
             mmMsg.hidden = true;
         } catch (e) {
@@ -766,6 +829,8 @@
             mensajeVacio('No hay salidas publicadas.');
             return;
         }
+
+        indexarGpsPorPunto(data);
 
         const daysMap = new Map();
         data.forEach((it) => {
@@ -817,7 +882,7 @@
                             <div class="meta-row">
                                 ${metaHtml}
                                 <div class="terr-badges">
-                                    ${m.items.map((it) => htmlBadgeTerritorioSalida(it)).join('')}
+                                    ${m.items.map((it) => htmlBadgeTerritorioSalida(it, m.items)).join('')}
                                 </div>
                             </div>
                         </div>
@@ -840,6 +905,7 @@
         root.querySelectorAll('.badge[data-territorio]').forEach((el) => {
             el.addEventListener('click', () => abrirModalMapa(el.dataset.territorio, {
                 punto: el.dataset.punto || '',
+                otros: (el.dataset.otros || '').split('|').filter(Boolean),
                 gps: el.dataset.gps || '',
                 lat: el.dataset.lat || '',
                 lon: el.dataset.lon || ''

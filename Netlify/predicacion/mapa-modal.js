@@ -158,7 +158,8 @@
             containerEl,
             numero,
             puntoTxt,
-            gpsPunto
+            gpsPunto,
+            otros
         } = opts || {};
         if (!containerEl) throw new Error('Falta contenedor del mapa');
         await asegurarGeometria();
@@ -173,29 +174,52 @@
         MARKER = null;
         CAPA = L.layerGroup().addTo(MAPA);
 
-        const keySel = String(numero || '').trim().replace(',', '.');
-        const keyAlt = String(numero || '').trim().replace('.', ',');
+        const norm = (n) => String(n ?? '').trim().replace(',', '.');
+        const keySel = norm(numero);
+        const keysOtros = new Set((otros || []).map(norm).filter((k) => k && k !== keySel));
         let polySelGroup = null;
+        let polyOtrosGroup = null;
         const polys = [];
 
+        function etiqueta(latlngs, texto, clase) {
+            const c = L.latLngBounds(latlngs).getCenter();
+            L.marker(c, {
+                icon: L.divIcon({
+                    className: 'mm-terr-label-wrap',
+                    html: '<span class="mm-terr-label ' + clase + '">' + String(texto).replace(/</g, '&lt;') + '</span>',
+                    iconSize: [0, 0]
+                }),
+                interactive: false,
+                keyboard: false,
+                zIndexOffset: clase === 'sel' ? 700 : 500
+            }).addTo(CAPA);
+        }
+
         for (const t of TERRITORIOS) {
-            const sel = t.numero === keySel || t.numero === keyAlt
-                || String(t.numero).replace(',', '.') === keySel;
+            const k = norm(t.numero);
+            const sel = k === keySel;
+            const otro = !sel && keysOtros.has(k);
             for (const latlngs of t.rings) {
                 if (!latlngs || latlngs.length < 3) continue;
-                const poly = L.polygon(latlngs, {
-                    color: sel ? '#1a73e8' : '#5f6368',
-                    weight: sel ? 3.5 : 1.2,
-                    opacity: sel ? 1 : 0.55,
-                    fillColor: sel ? '#1a73e8' : '#9aa0a6',
-                    fillOpacity: sel ? 0.28 : 0.08,
-                    interactive: false
-                }).addTo(CAPA);
+                const estilo = sel
+                    ? { color: '#1a73e8', weight: 3.5, opacity: 1, fillColor: '#1a73e8', fillOpacity: 0.28 }
+                    : otro
+                        ? { color: '#f09614', weight: 2, opacity: 0.75, fillColor: '#f5b041', fillOpacity: 0.16, dashArray: '5 4' }
+                        : { color: '#5f6368', weight: 1.2, opacity: 0.55, fillColor: '#9aa0a6', fillOpacity: 0.08 };
+                const poly = L.polygon(latlngs, Object.assign({ interactive: false }, estilo)).addTo(CAPA);
                 polys.push(poly);
                 if (sel) {
                     if (!polySelGroup) polySelGroup = L.featureGroup();
                     polySelGroup.addLayer(poly);
                 }
+                if (otro) {
+                    if (!polyOtrosGroup) polyOtrosGroup = L.featureGroup();
+                    polyOtrosGroup.addLayer(poly);
+                }
+            }
+            if (sel || otro) {
+                const mayor = t.rings.reduce((a, b) => (b.length > a.length ? b : a), t.rings[0]);
+                if (mayor && mayor.length >= 3) etiqueta(mayor, t.numero, sel ? 'sel' : 'otro');
             }
         }
 
@@ -214,6 +238,10 @@
 
         if (polySelGroup) {
             const b = polySelGroup.getBounds();
+            if (polyOtrosGroup) b.extend(polyOtrosGroup.getBounds());
+            if (gpsPunto && Number.isFinite(gpsPunto.lat) && Number.isFinite(gpsPunto.lon)) {
+                b.extend([gpsPunto.lat, gpsPunto.lon]);
+            }
             if (b && b.isValid()) {
                 MAPA.fitBounds(b, { padding: [36, 36], maxZoom: 18 });
             }
